@@ -1,0 +1,12 @@
+{
+  "run_id": "run_20261205_001",
+  "package_name": "textutils",
+  "last_known_good_version": "1.0.0",
+  "recommended_strategy": "pin",
+  "attempt_number": 1,
+  "max_attempts": 3,
+  "repeated_error_detected": false,
+  "verified_by_tests": true,
+  "reasoning": "Tests passed (2/2) with textutils==1.0.0 and failed on 2.0.0 due to API rename.",
+  "stop_reason": null
+}

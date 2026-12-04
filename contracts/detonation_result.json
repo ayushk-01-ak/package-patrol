@@ -1,0 +1,14 @@
+{
+  "run_id": "run_20261205_001",
+  "package_name": "fastformat",
+  "package_version": "1.0.0",
+  "verdict": "quarantine",
+  "risk_level": "high",
+  "canary_accessed": true,
+  "suspicious_files": [
+    ".env.canary"
+  ],
+  "suspicious_network": [],
+  "evidence_summary": "Package read fake bait file .env.canary during import inside isolated sandbox.",
+  "recommended_action": "quarantine_and_stop"
+}

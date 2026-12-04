@@ -1,0 +1,28 @@
+{
+  "run_id": "run_20261205_001",
+  "candidates": [
+    {
+      "candidate_id": "pin_textutils_1.0.0",
+      "strategy": "pin",
+      "compile_time_ms": 420,
+      "response_time_ms": 12.4,
+      "tests_passed": 2,
+      "tests_total": 2,
+      "golden_output_match": true,
+      "score": 95.0
+    },
+    {
+      "candidate_id": "patch_call_textutils_2.0.0",
+      "strategy": "patch",
+      "compile_time_ms": 450,
+      "response_time_ms": 11.8,
+      "tests_passed": 2,
+      "tests_total": 2,
+      "golden_output_match": true,
+      "score": 96.5
+    }
+  ],
+  "winner": "patch_call_textutils_2.0.0",
+  "sufficient_evidence": true,
+  "reasoning": "Both candidates match all golden outputs; patching to 2.0.0 stays current with faster response time."
+}

@@ -1,0 +1,23 @@
+{
+  "run_id": "run_20261205_001",
+  "status": "completed",
+  "error_class": "api_rename",
+  "attempts_list": [
+    {
+      "attempt": 1,
+      "strategy": "pin",
+      "candidate": "textutils==1.0.0",
+      "outcome": "passed"
+    }
+  ],
+  "winner": "pin_textutils_1.0.0",
+  "benchmark_rows": [
+    {
+      "candidate_id": "pin_textutils_1.0.0",
+      "compile_time_ms": 420,
+      "response_time_ms": 12.4,
+      "accuracy": "100%"
+    }
+  ],
+  "next_action": "Open PR pinning textutils==1.0.0 after human approval."
+}
