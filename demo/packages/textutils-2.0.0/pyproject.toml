@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "textutils"
+version = "2.0.0"
+description = "Synthetic text package v2 with breaking API rename"
+
+[tool.setuptools]
+packages = ["textutils"]

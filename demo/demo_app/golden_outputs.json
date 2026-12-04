@@ -1,0 +1,24 @@
+[
+  {
+    "input": {
+      "title": "  Payment   Failed  ",
+      "tag": "  URGENT "
+    },
+    "expected": {
+      "title": "payment failed",
+      "tag": "urgent",
+      "slug": "urgent-payment_failed"
+    }
+  },
+  {
+    "input": {
+      "title": "Login   Error 500",
+      "tag": "  Auth "
+    },
+    "expected": {
+      "title": "login error 500",
+      "tag": "auth",
+      "slug": "auth-login_error_500"
+    }
+  }
+]

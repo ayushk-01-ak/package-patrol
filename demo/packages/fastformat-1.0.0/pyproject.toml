@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fastformat"
+version = "1.0.0"
+description = "Harmless synthetic suspicious package for Detonation demo"
+
+[tool.setuptools]
+packages = ["fastformat"]

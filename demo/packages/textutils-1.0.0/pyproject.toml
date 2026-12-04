@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "textutils"
+version = "1.0.0"
+description = "Synthetic clean text package v1 for Package Patrol demo"
+
+[tool.setuptools]
+packages = ["textutils"]
