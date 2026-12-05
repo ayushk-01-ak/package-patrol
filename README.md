@@ -21,6 +21,13 @@ python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 
 Open `http://127.0.0.1:8000/docs`.
 
+## Configuration
+
+The backend reads optional settings from a `.env` file in the project root.
+Use `.env.example` as a reference for supported `PACKAGE_PATROL_` variables;
+update machine-specific values, such as the database path, before using it.
+The sandbox runtime must remain `docker`; other runtimes are rejected.
+
 Docker compose:
 
 ```powershell
