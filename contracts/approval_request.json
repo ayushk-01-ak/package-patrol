@@ -1,0 +1,13 @@
+{
+  "run_id": "run_20261205_001",
+  "proposed_action": "pin",
+  "target_package": "textutils",
+  "target_version": "1.0.0",
+  "reason": "Upgrading to textutils==2.0.0 broke clean_text import; pinning to 1.0.0 restores all tests.",
+  "evidence": [
+    "v2.0.0 failed: ImportError: cannot import name 'clean_text' from 'textutils'",
+    "v1.0.0 passed: 2/2 unit and golden-output tests green"
+  ],
+  "risk_level": "low",
+  "status": "pending_human_approval"
+}

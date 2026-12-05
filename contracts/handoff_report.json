@@ -1,0 +1,14 @@
+{
+  "run_id": "run_20261205_002",
+  "status": "paused_for_human",
+  "stop_reason": "repeated_error_twice",
+  "error_signature": "err_9c41e02b11af",
+  "what_was_tried": [
+    "Attempt 1: Pinned textutils==1.0.0 -> failed with transitive dependency conflict",
+    "Attempt 2: Patched import call -> failed with exact same error signature"
+  ],
+  "key_log_lines": [
+    "ERROR: Cannot install textutils==1.0.0 and otherpkg==3.0.0 because these package versions have conflicting dependencies."
+  ],
+  "exact_question_for_human": "Should we downgrade otherpkg to 2.x or replace textutils with an alternative library?"
+}
