@@ -1,7 +1,8 @@
-"""GitHub repo connector (public/private + PRs) and isolated runtime sandbox."""
+"""GitHub repo connector (public/private + PRs) and deep behavioral sandbox."""
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -21,10 +22,14 @@ _REPO_RE = re.compile(
     r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
 
-# Runs inside a disposable subprocess to catch real file reads & network calls
+_SENSITIVE_PATH_MARKERS = (".env.canary", ".ssh", ".aws", ".git-credentials", "id_rsa", ".pypirc", ".npmrc")
+
+# Runs inside a disposable subprocess using Python's built-in audit hooks
 _DETONATION_PROBE = r"""
 import importlib, json, sys
-events = {"files_read": [], "files_written": [], "network_attempts": []}
+
+events = {"files_read": [], "files_written": [], "network_attempts": [], "subprocesses": []}
+
 def _hook(event, args):
     if event == "open" and args:
         path = str(args[0])
@@ -33,6 +38,9 @@ def _hook(event, args):
         events[bucket].append(path)
     elif event in ("socket.connect", "urllib.Request"):
         events["network_attempts"].append(f"{event}:{args[0] if args else ''}")
+    elif event in ("subprocess.Popen", "os.system"):
+        events["subprocesses"].append(str(args[0]) if args else event)
+
 sys.addaudithook(_hook)
 try:
     importlib.import_module(sys.argv[1])
@@ -57,6 +65,32 @@ def read_github_token(env_path: Path = Path(".env")) -> str:
         if line.strip().startswith("GITHUB_TOKEN="):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
     return ""
+
+
+def scan_static_malware_patterns(pkg_dir: Path) -> list[str]:
+    """AST-scan package source for obfuscation and dynamic code execution."""
+    signals: list[str] = []
+    if not pkg_dir.exists():
+        return signals
+
+    for py_file in pkg_dir.rglob("*.py"):
+        try:
+            source = py_file.read_text(encoding="utf-8", errors="ignore")
+            tree = ast.parse(source)
+        except (OSError, SyntaxError):
+            continue
+
+        if ".env" in source:
+            signals.append(f"env_file_reference:{py_file.name}")
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec", "__import__"):
+                    signals.append(f"dynamic_{node.func.id}:{py_file.name}:{node.lineno}")
+                elif isinstance(node.func, ast.Attribute) and node.func.attr == "b64decode":
+                    signals.append(f"base64_obfuscation:{py_file.name}:{node.lineno}")
+
+    return sorted(set(signals))
 
 
 class GitHubClient:
@@ -133,7 +167,7 @@ class GitHubClient:
 
 
 class RepoSandbox:
-    """Isolated temporary workspace for safe package installs, pytest, and detonation."""
+    """Isolated temporary workspace for installs, pytest, and deep detonation forensics."""
 
     def __init__(self, source_dir: Path, isolated_venv: bool = False) -> None:
         self.isolated_venv = isolated_venv
@@ -198,6 +232,7 @@ class RepoSandbox:
         }
 
     def detonate(self, package_name: str, extra_path: Path | None = None) -> dict[str, Any]:
+        """Run runtime audit-hook forensics + static AST obfuscation analysis."""
         cell = self._root / "cell"
         cell.mkdir(exist_ok=True)
         (cell / ".env.canary").write_text("SECRET_CANARY=PATROL_BAIT\n", encoding="utf-8")
@@ -215,17 +250,37 @@ class RepoSandbox:
             timeout=30,
             check=False,
         )
-        events = {"files_read": [], "files_written": [], "network_attempts": []}
+
+        events = {"files_read": [], "files_written": [], "network_attempts": [], "subprocesses": []}
         for line in proc.stdout.splitlines():
             if line.startswith("__TELEMETRY__"):
                 events = json.loads(line.removeprefix("__TELEMETRY__"))
                 break
 
-        canary = [f for f in events["files_read"] + events["files_written"] if ".env.canary" in f.lower()]
-        verdict = "quarantine" if (canary or events["network_attempts"]) else "safe"
+        all_files = events["files_read"] + events["files_written"]
+        canary_touched = sorted({f for f in all_files if ".env.canary" in f.lower()})
+        sensitive_probes = sorted(
+            {f for f in all_files if any(m in f.lower() for m in _SENSITIVE_PATH_MARKERS)}
+        )
+        net_calls = events["network_attempts"][:10]
+        shell_spawns = events["subprocesses"][:10]
+        static_signals = scan_static_malware_patterns(extra_path) if extra_path else []
+
+        # Hard quarantine on any sensitive file access, network exfiltration, or shell spawn
+        if canary_touched or sensitive_probes or net_calls or shell_spawns:
+            verdict, risk = "quarantine", "critical"
+        elif any(s.startswith(("dynamic_", "base64_")) for s in static_signals):
+            verdict, risk = "quarantine", "high"
+        else:
+            verdict, risk = "safe", "low"
+
         return {
             "package": package_name,
             "verdict": verdict,
-            "canary_touched": canary,
-            "network_attempts": events["network_attempts"][:10],
+            "risk_level": risk,
+            "canary_touched": canary_touched,
+            "sensitive_probes": sensitive_probes,
+            "network_attempts": net_calls,
+            "shell_spawns": shell_spawns,
+            "static_signals": static_signals,
         }

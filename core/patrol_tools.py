@@ -1,4 +1,6 @@
-"""Core Package Patrol analysis engines: Scanner, Compactor, Bisect, and Memory."""
+"""Core Package Patrol engines: AST Reachability, Mermaid Graph, PyPI Provenance,
+CycloneDX SBOM, Log Compactor, Binary-Search Bisect, Memory, and Circuit Breaker.
+"""
 
 from __future__ import annotations
 
@@ -41,7 +43,8 @@ def load_policy(path: Path = Path("config.yaml")) -> dict[str, Any]:
     defaults = {
         "test_command": "pytest -q",
         "retry_budget": {"max_attempts": 3, "max_same_error": 2},
-        "allow_actions": ["pin", "upgrade_cve", "add_missing", "remove_unused", "open_pr"],
+        "allow_actions": ["pin", "patch", "upgrade_cve", "add_missing", "remove_unused", "open_pr"],
+        "max_package_age_days": 14,
     }
     if not path.exists():
         return defaults
@@ -70,7 +73,7 @@ def compact_build_log(raw_log: str, max_lines: int = 25) -> dict[str, Any]:
     }
 
 
-# --- 2. Full-Repo 8-Point Scanner ---
+# --- 2. AST Call-Graph, CVE Reachability & Mermaid Blast-Radius ---
 
 def _edit_distance(a: str, b: str) -> int:
     """Damerau-Levenshtein distance (catches adjacent swaps like reqeusts -> requests)."""
@@ -125,14 +128,19 @@ def parse_dependencies(repo_dir: Path) -> list[dict[str, Any]]:
                 continue
             pinned = next((s.version for s in req.specifier if s.operator == "=="), None)
             pkg = normalize_pkg(req.name)
-            deps.setdefault(pkg, {"name": pkg, "raw": line, "version": pinned, "is_pinned": pinned is not None, "source": src})
+            deps.setdefault(
+                pkg,
+                {"name": pkg, "raw": line, "version": pinned, "is_pinned": pinned is not None, "source": src},
+            )
     return list(deps.values())
 
 
-def scan_ast_imports(repo_dir: Path, deps: list[dict[str, Any]]) -> dict[str, Any]:
+def scan_ast_reachability(repo_dir: Path, deps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Walk every .py file to map exact file:line call sites, blast radius, unused, and missing deps."""
     stdlib = set(getattr(sys, "stdlib_module_names", ()))
     local = {p.stem for p in repo_dir.glob("*.py")} | {p.name for p in repo_dir.iterdir() if p.is_dir()}
-    blast: dict[str, list[str]] = {}
+    blast_radius: dict[str, list[str]] = {}
+    call_sites: dict[str, list[dict[str, Any]]] = {}
 
     for py in repo_dir.rglob("*.py"):
         if any(p in (".venv", "venv", ".git", "__pycache__") for p in py.parts):
@@ -141,27 +149,87 @@ def scan_ast_imports(repo_dir: Path, deps: list[dict[str, Any]]) -> dict[str, An
             tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
         except SyntaxError:
             continue
+
         rel = py.relative_to(repo_dir).as_posix()
+        alias_to_pkg: dict[str, str] = {}
+
         for node in ast.walk(tree):
-            mod = None
-            if isinstance(node, ast.Import) and node.names:
-                mod = node.names[0].name.split(".")[0]
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    if root in stdlib or root in local:
+                        continue
+                    pkg = normalize_pkg(IMPORT_TO_PYPI.get(root.lower(), root))
+                    alias_to_pkg[alias.asname or root] = pkg
+                    if rel not in blast_radius.setdefault(pkg, []):
+                        blast_radius[pkg].append(rel)
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                mod = node.module.split(".")[0]
-            if mod and mod not in stdlib and mod not in local:
-                pkg = normalize_pkg(IMPORT_TO_PYPI.get(mod.lower(), mod))
-                blast.setdefault(pkg, [])
-                if rel not in blast[pkg]:
-                    blast[pkg].append(rel)
+                root = node.module.split(".")[0]
+                if root in stdlib or root in local:
+                    continue
+                pkg = normalize_pkg(IMPORT_TO_PYPI.get(root.lower(), root))
+                if rel not in blast_radius.setdefault(pkg, []):
+                    blast_radius[pkg].append(rel)
+                for alias in node.names:
+                    sym = alias.asname or alias.name
+                    alias_to_pkg[sym] = pkg
+                    call_sites.setdefault(pkg, []).append({"file": rel, "line": node.lineno, "symbol": alias.name})
+
+        # Track actual function/attribute calls for reachability proof
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                    if pkg := alias_to_pkg.get(node.func.value.id):
+                        call_sites.setdefault(pkg, []).append(
+                            {"file": rel, "line": node.lineno, "symbol": f"{node.func.value.id}.{node.func.attr}"}
+                        )
+                elif isinstance(node.func, ast.Name) and node.func.id in alias_to_pkg:
+                    pkg = alias_to_pkg[node.func.id]
+                    call_sites.setdefault(pkg, []).append(
+                        {"file": rel, "line": node.lineno, "symbol": node.func.id}
+                    )
 
     declared = {d["name"] for d in deps}
     cli_tools = {"pytest", "pip", "setuptools", "wheel", "uvicorn", "gunicorn"}
     return {
-        "blast_radius": blast,
-        "unused": sorted(declared - set(blast) - cli_tools),
-        "missing": sorted(set(blast) - declared - cli_tools),
+        "blast_radius": blast_radius,
+        "call_sites": {k: v[:10] for k, v in call_sites.items()},
+        "unused": sorted(declared - set(blast_radius) - cli_tools),
+        "missing": sorted(set(blast_radius) - declared - cli_tools),
     }
 
+
+def build_mermaid_blast_radius(blast_radius: dict[str, list[str]], issues: list[dict[str, Any]]) -> str:
+    """Generate a Mermaid flowchart showing which repo files depend on flagged packages."""
+    flagged: dict[str, str] = {}
+    for issue in issues:
+        pkg = issue.get("package")
+        if pkg and pkg not in flagged:
+            flagged[pkg] = f"{issue['severity'].upper()}: {issue['category']}"
+
+    lines = ["graph LR"]
+    if not blast_radius and not flagged:
+        lines.append('    Repo["Repository"] --> OK["All Dependencies Healthy"]')
+        return "\n".join(lines)
+
+    for idx, (pkg, files) in enumerate(list(blast_radius.items())[:10]):
+        pkg_id = f"P{idx}"
+        badge = f" [{flagged[pkg]}]" if pkg in flagged else " [OK]"
+        lines.append(f'    {pkg_id}["{pkg}{badge}"]')
+        for f_idx, file_path in enumerate(files[:4]):
+            f_id = f"F{idx}_{f_idx}"
+            lines.append(f'    {f_id}["{file_path}"] --> {pkg_id}')
+
+    # Include flagged packages that aren't imported (e.g., unused or typosquatted)
+    offset = len(blast_radius)
+    for extra_idx, (pkg, tag) in enumerate(flagged.items()):
+        if pkg not in blast_radius:
+            lines.append(f'    Req["requirements.txt"] --> X{offset + extra_idx}["{pkg} [{tag}]"]')
+
+    return "\n".join(lines)
+
+
+# --- 3. Live OSV.dev CVEs & PyPI Provenance Guard ---
 
 def _query_osv(deps: list[dict[str, Any]], urlopen_fn: Callable[..., Any]) -> list[dict[str, Any]]:
     pinned = [d for d in deps if d["version"]]
@@ -187,20 +255,45 @@ def _query_osv(deps: list[dict[str, Any]], urlopen_fn: Callable[..., Any]) -> li
     return out
 
 
-def _query_pypi(name: str, version: str | None, urlopen_fn: Callable[..., Any]) -> dict[str, Any]:
+def query_pypi_provenance(
+    name: str,
+    version: str | None,
+    urlopen_fn: Callable[..., Any] = urllib.request.urlopen,
+) -> dict[str, Any]:
+    """Check PyPI existence, yanked status, release count, package age (days), and license."""
     req = urllib.request.Request(f"https://pypi.org/pypi/{name}/json", headers={"User-Agent": "PackagePatrol/1.0"})
     try:
         with urlopen_fn(req, timeout=10) as resp:
             data = json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
-        return {"exists": exc.code != 404, "yanked": False, "latest": None}
+        return {"exists": exc.code != 404, "yanked": False, "latest": None, "license": "unknown", "age_days": None, "release_count": 0}
     except Exception:
-        return {"exists": True, "yanked": False, "latest": None}
-    files = (data.get("releases") or {}).get(version, []) if version else []
+        return {"exists": True, "yanked": False, "latest": None, "license": "unknown", "age_days": None, "release_count": 0}
+
+    releases = data.get("releases") or {}
+    files = releases.get(version, []) if version else []
+    yanked = bool(files) and all(bool(f.get("yanked")) for f in files)
+
+    # Calculate package age from earliest upload timestamp (catches newly registered malware)
+    timestamps: list[datetime] = []
+    for rel_files in releases.values():
+        for f in rel_files or []:
+            ts = f.get("upload_time_iso_8601")
+            if ts:
+                try:
+                    timestamps.append(datetime.fromisoformat(ts.replace("Z", "+00:00")))
+                except ValueError:
+                    pass
+    age_days = (datetime.now(timezone.utc) - min(timestamps)).days if timestamps else None
+    info = data.get("info") or {}
+
     return {
         "exists": True,
-        "yanked": bool(files) and all(bool(f.get("yanked")) for f in files),
-        "latest": (data.get("info") or {}).get("version"),
+        "yanked": yanked,
+        "latest": info.get("version"),
+        "license": (info.get("license") or "unknown").splitlines()[0][:50],
+        "age_days": age_days,
+        "release_count": len(releases),
     }
 
 
@@ -208,11 +301,13 @@ def scan_repository(
     repo_dir: Path,
     check_live_apis: bool = True,
     urlopen_fn: Callable[..., Any] = urllib.request.urlopen,
+    max_package_age_days: int = 14,
 ) -> dict[str, Any]:
-    """Run full-repo audit and compute a 0-100 Repo Health Score."""
+    """Full-repo audit with CVE reachability, provenance guard, Mermaid graph, and CycloneDX SBOM."""
     deps = parse_dependencies(repo_dir)
-    ast_info = scan_ast_imports(repo_dir, deps)
+    ast_info = scan_ast_reachability(repo_dir, deps)
     issues: list[dict[str, Any]] = []
+    sbom_components: list[dict[str, Any]] = []
 
     for d in deps:
         name, ver = d["name"], d["version"]
@@ -220,16 +315,46 @@ def scan_repository(
             issues.append({"severity": "medium", "category": "unpinned_dependency", "package": name, "detail": f"{d['raw']} has no exact '==' pin.", "action": "pin"})
         if lookalike := check_typosquat(name):
             issues.append({"severity": "critical", "category": "typosquatting_risk", "package": name, "detail": f"'{name}' looks like typosquat of '{lookalike}'.", "action": "quarantine"})
-        if check_live_apis:
-            meta = _query_pypi(name, ver, urlopen_fn)
-            if not meta["exists"]:
-                issues.append({"severity": "critical", "category": "nonexistent_package", "package": name, "detail": f"'{name}' does not exist on PyPI (possible slopsquatting).", "action": "quarantine"})
-            elif meta["yanked"]:
-                issues.append({"severity": "high", "category": "yanked_release", "package": name, "detail": f"{name}=={ver} was yanked on PyPI.", "action": "pin"})
 
+        meta = query_pypi_provenance(name, ver, urlopen_fn) if check_live_apis else {"exists": True, "yanked": False, "latest": None, "license": "unknown", "age_days": None, "release_count": 2}
+        if not meta["exists"]:
+            issues.append({"severity": "critical", "category": "nonexistent_package", "package": name, "detail": f"'{name}' does not exist on PyPI (possible slopsquatting).", "action": "quarantine"})
+        elif meta["yanked"]:
+            issues.append({"severity": "high", "category": "yanked_release", "package": name, "detail": f"{name}=={ver} was yanked on PyPI.", "action": "pin"})
+        elif meta["age_days"] is not None and meta["age_days"] < max_package_age_days and meta["release_count"] <= 2:
+            issues.append({"severity": "high", "category": "suspicious_new_package", "package": name, "detail": f"'{name}' is only {meta['age_days']} day(s) old with {meta['release_count']} release(s).", "action": "detonate"})
+
+        sbom_components.append(
+            {
+                "type": "library",
+                "name": name,
+                "version": ver or "unpinned",
+                "purl": f"pkg:pypi/{name}@{ver}" if ver else f"pkg:pypi/{name}",
+                "license": meta.get("license", "unknown"),
+            }
+        )
+
+    # CVE Reachability: prioritize CVEs that are actually imported/called in code
     if check_live_apis:
         for cve in _query_osv(deps, urlopen_fn):
-            issues.append({"severity": "critical", "category": "known_cve", "package": cve["package"], "detail": f"{cve['package']}=={cve['version']} has CVEs: {', '.join(cve['cves'])}.", "action": "upgrade_cve"})
+            pkg = cve["package"]
+            sites = ast_info["call_sites"].get(pkg, [])
+            is_reachable = pkg in ast_info["blast_radius"]
+            loc_hint = f" (called at {sites[0]['file']}:{sites[0]['line']} -> {sites[0]['symbol']})" if sites else ""
+            issues.append(
+                {
+                    "severity": "critical" if is_reachable else "low",
+                    "category": "reachable_cve" if is_reachable else "unreachable_cve",
+                    "package": pkg,
+                    "reachable": is_reachable,
+                    "call_sites": sites[:3],
+                    "detail": (
+                        f"{'REACHABLE' if is_reachable else 'UNREACHABLE'} CVE in "
+                        f"{pkg}=={cve['version']}: {', '.join(cve['cves'])}{loc_hint}."
+                    ),
+                    "action": "upgrade_cve" if is_reachable else "remove_unused",
+                }
+            )
 
     for pkg in ast_info["unused"]:
         issues.append({"severity": "low", "category": "unused_dependency", "package": pkg, "detail": f"'{pkg}' declared but never imported.", "action": "remove_unused"})
@@ -247,10 +372,95 @@ def scan_repository(
         "issue_count": len(issues),
         "issues": issues,
         "blast_radius": ast_info["blast_radius"],
+        "call_sites": ast_info["call_sites"],
+        "mermaid_blast_radius": build_mermaid_blast_radius(ast_info["blast_radius"], issues),
+        "sbom": {"bomFormat": "CycloneDX", "specVersion": "1.5", "components": sbom_components},
     }
 
 
-# --- 3. Real Binary-Search Bisect & Requirements Updater ---
+# --- 4. Hard Programmatic Circuit Breaker (Tool-Boundary Stop Rule) ---
+
+class CircuitBreaker:
+    """Physically locks out retries at max_attempts or repeated error_signature."""
+
+    def __init__(self, path: str | Path = "data/circuit_breaker.json", max_attempts: int = 3, max_same_error: int = 2) -> None:
+        self.path = Path(path)
+        self.max_attempts = max(1, max_attempts)
+        self.max_same_error = max(1, max_same_error)
+
+    def _load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return {}
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save(self, state: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+    def is_locked(self, run_id: str) -> dict[str, Any] | None:
+        run = self._load().get(run_id)
+        return run["handoff"] if run and run.get("locked") else None
+
+    def record(
+        self,
+        run_id: str,
+        action: str,
+        passed: bool,
+        error_signature: str = "",
+        log_excerpt: str = "",
+        package_name: str = "unknown",
+    ) -> dict[str, Any]:
+        """Record one attempt; trips and locks the circuit if stop rules are hit."""
+        state = self._load()
+        run = state.setdefault(run_id, {"locked": False, "attempts": [], "sig_counts": {}, "handoff": None})
+        if run["locked"]:
+            return {"status": "CIRCUIT_BREAKER_OPEN", "handoff": run["handoff"]}
+
+        attempt_n = len(run["attempts"]) + 1
+        run["attempts"].append(
+            {"n": attempt_n, "action": action, "result": "pass" if passed else "fail", "signature": error_signature, "excerpt": log_excerpt[:160]}
+        )
+
+        if passed:
+            self._save(state)
+            return {"status": "CLOSED", "attempts_used": attempt_n, "handoff": None}
+
+        same_count = 0
+        if error_signature and error_signature != "err_empty":
+            same_count = run["sig_counts"].get(error_signature, 0) + 1
+            run["sig_counts"][error_signature] = same_count
+
+        stop_reason = None
+        if same_count >= self.max_same_error:
+            stop_reason = "repeated_error_limit"
+        elif attempt_n >= self.max_attempts:
+            stop_reason = "max_attempts_reached"
+
+        if stop_reason:
+            run["locked"] = True
+            run["handoff"] = {
+                "status": "CIRCUIT_BREAKER_OPEN",
+                "run_id": run_id,
+                "stop_reason": stop_reason,
+                "attempts_used": attempt_n,
+                "max_attempts": self.max_attempts,
+                "tried": run["attempts"],
+                "question_for_human": (
+                    f"Stopped automatically ({stop_reason}) on '{package_name}' after {attempt_n} attempt(s). "
+                    "Should we relax a conflicting dependency constraint or accept a breaking major upgrade?"
+                ),
+            }
+            self._save(state)
+            return {"status": "CIRCUIT_BREAKER_OPEN", "handoff": run["handoff"]}
+
+        self._save(state)
+        return {"status": "CLOSED", "attempts_used": attempt_n, "remaining_attempts": self.max_attempts - attempt_n, "handoff": None}
+
+
+# --- 5. Binary-Search Bisect & Requirements Updater ---
 
 def fetch_pypi_versions(package_name: str, limit: int = 12) -> list[str]:
     req = urllib.request.Request(f"https://pypi.org/pypi/{package_name}/json", headers={"User-Agent": "PackagePatrol/1.0"})
@@ -319,7 +529,7 @@ def apply_requirement_change(repo_dir: Path, action: str, package: str, version:
     return req_path
 
 
-# --- 4. Persistent Memory ---
+# --- 6. Persistent Memory ---
 
 class PatrolMemory:
     """Remembers quarantined packages and verified past fixes across runs."""
