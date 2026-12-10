@@ -5,7 +5,12 @@ TRANSITIONS = {
     RunState.CREATED: {RunState.TRIAGING, RunState.FAILED},
     RunState.TRIAGING: {RunState.TRIAGED, RunState.ESCALATED, RunState.FAILED},
     RunState.TRIAGED: {RunState.DETONATING, RunState.ESCALATED, RunState.FAILED},
-    RunState.DETONATING: {RunState.DETONATION_PASSED, RunState.QUARANTINED, RunState.FAILED},
+    RunState.DETONATING: {
+        RunState.DETONATION_PASSED,
+        RunState.QUARANTINED,
+        RunState.ESCALATED,
+        RunState.FAILED,
+    },
     RunState.DETONATION_PASSED: {RunState.BISECTING, RunState.ESCALATED, RunState.FAILED},
     RunState.BISECTING: {RunState.BENCHMARKING, RunState.ESCALATED, RunState.FAILED, RunState.QUARANTINED},
     RunState.BENCHMARKING: {RunState.AWAITING_APPROVAL, RunState.ESCALATED, RunState.COMPLETED, RunState.FAILED},

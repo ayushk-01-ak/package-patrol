@@ -15,6 +15,11 @@ def create_approval(run_id: str, proposed_action: str, reason: str,
         raise KeyError("Run not found")
     if not proposed_action in {"revert", "remove", "pin", "pr"}:
         raise ValueError("Unapproved action enum; patch/swap/PR require shared contract review")
+    existing = get_approval(run_id)
+    if existing:
+        if existing["status"] == "pending":
+            raise ValueError("Approval request already pending")
+        raise ValueError("Approval decision already recorded")
     database.execute(
         """INSERT INTO approvals(run_id,proposed_action,reason,evidence,risk_level,status,
         decision,decision_maker,decided_at) VALUES(?,?,?,?,?,?,?,?,?)

@@ -26,6 +26,18 @@ def list_versions(package_name: str) -> dict:
 
 
 @mcp.tool()
+def get_package_metadata(package_name: str) -> dict:
+    """Get metadata for a synthetic package."""
+    return {
+        "mode": "SIMULATED",
+        "package_name": package_name,
+        "source": "synthetic fixture",
+        "versions": PACKAGE_FIXTURES.get(package_name, []),
+        "dependencies": {"demo-core": ">=1.0"},
+    }
+
+
+@mcp.tool()
 def get_dependencies(package_name: str) -> dict:
     """Get synthetic dependency information."""
     return {

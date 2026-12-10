@@ -6,23 +6,22 @@ from backend.app.main import app
 client = TestClient(app)
 
 
-def test_duplicate_approval_decision_is_rejected(tmp_path, monkeypatch):
+def test_unverified_run_does_not_create_approval():
     response = client.post("/api/v1/runs", json={
         "package_name": "demo-http",
         "failing_version": "2.0.0",
         "original_version": "1.2.0",
     })
+    assert response.status_code == 201
+    assert response.json()["state"] == "ESCALATED"
     run_id = response.json()["run_id"]
+
     approval = client.get(f"/api/v1/runs/{run_id}/approval")
-    if approval.status_code != 200:
-        return
-    first = client.post(f"/api/v1/runs/{run_id}/approval", json={
-        "decision": "approve",
-        "decision_maker": "test",
-    })
-    assert first.status_code == 200
-    second = client.post(f"/api/v1/runs/{run_id}/approval", json={
-        "decision": "reject",
-        "decision_maker": "test",
-    })
-    assert second.status_code == 409
+    report = client.get(f"/api/v1/runs/{run_id}/report")
+    handoff = client.get(f"/api/v1/runs/{run_id}/handoff")
+
+    assert approval.status_code == 404
+    assert report.json()["attempts"] == []
+    assert report.json()["winner"] is None
+    assert handoff.status_code == 200
+    assert handoff.json()["stop_reason"] == "project_source_and_tests_required"

@@ -55,7 +55,7 @@ class CreateRunRequest(BaseModel):
     package_name: str = Field(min_length=1, max_length=200)
     failing_version: str = Field(min_length=1, max_length=100)
     original_version: str | None = Field(default=None, max_length=100)
-    project_snapshot: str = Field(default="synthetic", max_length=100)
+    project_snapshot: str = Field(default="not-provided", max_length=100)
 
 
 class Event(BaseModel):

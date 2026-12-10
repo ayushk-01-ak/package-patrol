@@ -105,7 +105,9 @@ def record_attempt(run_id: str, candidate_version: str, status: str, stderr: str
         "failed_attempt_count": failed_attempt_count,
     })
     if failed_attempt_count >= settings.max_attempts:
-        transition_run(run_id, RunState.ESCALATED, {"stop_reason": "three_failed_attempts"})
+        transition_run(run_id, RunState.ESCALATED, {
+            "stop_reason": f"failed_attempt_budget_reached:{settings.max_attempts}",
+        })
     elif repeated >= settings.repeated_error_threshold:
         transition_run(run_id, RunState.ESCALATED, {"stop_reason": "repeated_error_signature"})
     return get_run(run_id)

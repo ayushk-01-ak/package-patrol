@@ -25,8 +25,11 @@ class Settings(BaseSettings):
     cpu_limit: float = 1.0
     memory_limit_mb: int = 512
     pids_limit: int = 128
+    official_registry_url: str = "https://pypi.org/pypi"
 
     def validate_security_settings(self) -> None:
+        if not self.database.is_absolute():
+            self.database = (PROJECT_ROOT / self.database).resolve()
         if self.max_attempts < 1:
             raise ValueError("PACKAGE_PATROL_MAX_ATTEMPTS must be at least 1")
         if self.repeated_error_threshold < 2:
