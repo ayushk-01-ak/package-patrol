@@ -1,0 +1,16 @@
+test_command: "pytest -q"
+retry_budget:
+  max_attempts: 3
+  max_same_error: 2
+allow_actions:
+  - pin
+  - upgrade_cve
+  - add_missing
+  - remove_unused
+  - open_pr
+actions_requiring_approval:
+  - pin
+  - upgrade_cve
+  - add_missing
+  - remove_unused
+  - open_pr
