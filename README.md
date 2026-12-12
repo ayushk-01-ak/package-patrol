@@ -17,6 +17,8 @@ python -m venv .venv
 # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python mcp_server.py
+```
+
 # Package Patrol Backend
 
 Package Patrol is a local, synthetic dependency-recovery backend owned by Member 1.
