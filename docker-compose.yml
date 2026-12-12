@@ -1,0 +1,31 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      PACKAGE_PATROL_DATABASE: /app/data/package_patrol.db
+      PACKAGE_PATROL_SANDBOX_RUNTIME: docker
+      DOCKER_CONFIG: /tmp/docker
+    volumes:
+      - package_patrol_data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  package_patrol_data:
