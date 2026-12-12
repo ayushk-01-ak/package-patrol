@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HandoffReport",
+  "type": "object",
+  "required": ["run_id", "what_was_attempted", "key_log_lines", "exact_question", "stop_reason", "attempts"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "what_was_attempted": {"type": "array", "items": {"type": "string"}},
+    "key_log_lines": {"type": "array", "items": {"type": "string"}},
+    "exact_question": {"type": "string"},
+    "stop_reason": {"type": "string"},
+    "attempts": {"type": "array"}
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RunReport",
+  "type": "object",
+  "required": ["run_id", "state", "attempts", "winner", "benchmark_rows", "next_action"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "state": {"type": "string"},
+    "error_class": {"type": ["string", "null"]},
+    "attempts": {"type": "array"},
+    "winner": {"type": ["string", "null"]},
+    "benchmark_rows": {"type": "array"},
+    "next_action": {"type": "string"}
+  }
+}
