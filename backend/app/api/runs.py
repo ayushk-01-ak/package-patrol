@@ -169,11 +169,22 @@ def read_handoff(run_id: str):
     if run["state"] not in {"ESCALATED", "QUARANTINED"}:
         raise HTTPException(status_code=409, detail="Run has not reached handoff")
     attempts = get_attempts(run_id)
+    event_type = "run.quarantined" if run["state"] == "QUARANTINED" else "run.escalated"
     state_event = database.fetch_one(
-        "SELECT payload FROM events WHERE run_id=? AND event_type='run.escalated' ORDER BY id DESC LIMIT 1",
-        (run_id,),
+        "SELECT payload FROM events WHERE run_id=? AND event_type=? ORDER BY id DESC LIMIT 1",
+        (run_id, event_type),
     )
     escalation = database.loads(state_event["payload"]) if state_event else {}
+    default_question = (
+        "Package execution was quarantined by security policy. Should this dependency be removed or replaced?"
+        if run["state"] == "QUARANTINED"
+        else "Which dependency version or code change should be applied after Package Patrol stopped?"
+    )
+    default_stop_reason = (
+        "security_quarantine"
+        if run["state"] == "QUARANTINED"
+        else "attempt_budget_or_repeated_error"
+    )
     return {
         "run_id": run_id,
         "what_was_attempted": [
@@ -185,10 +196,7 @@ def read_handoff(run_id: str):
             for attempt in attempts
             for line in attempt["log_lines"]
         ],
-        "exact_question": escalation.get(
-            "exact_question",
-            "Which dependency version or code change should be applied after Package Patrol stopped?",
-        ),
-        "stop_reason": escalation.get("stop_reason", "attempt_budget_or_repeated_error"),
+        "exact_question": escalation.get("exact_question", default_question),
+        "stop_reason": escalation.get("stop_reason", default_stop_reason),
         "attempts": attempts,
     }

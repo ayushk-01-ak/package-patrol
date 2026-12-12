@@ -151,3 +151,32 @@ def test_dual_strategy_migration_benchmark_and_executive_pr_body(tmp_path):
     assert "`45/100 (D)` -> **`96/100 (A)`**" in pr_md
     assert "```mermaid" in pr_md
     assert "CycloneDX 1.5 SBOM" in pr_md
+
+
+def test_mcp_server_and_policy_config_load_cleanly():
+    import importlib.util
+    import mcp_server
+    from core.patrol_tools import load_policy
+
+    policy = load_policy(ROOT / "config.yaml")
+    assert "patch" in policy["allow_actions"]
+    assert "patch" in policy["actions_requiring_approval"]
+    assert policy["max_package_age_days"] == 14
+
+    expected_tools = {
+        "apply_fix_and_open_pr",
+        "auto_migrate_and_benchmark",
+        "bisect_package_versions",
+        "compact_log_and_check_memory",
+        "detonate_package",
+        "record_failed_attempt",
+        "scan_github_repo",
+    }
+    assert expected_tools <= set(mcp_server.mcp._tool_manager._tools.keys())
+
+    for rel_path in ("mcp/github/server.py", "mcp/package_registry/server.py"):
+        spec = importlib.util.spec_from_file_location("mcp_sub_mod", ROOT / rel_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        assert len(mod.mcp._tool_manager._tools) >= 4

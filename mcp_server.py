@@ -1,4 +1,4 @@
-"""Package Patrol MCP Server for TrueForge (Streamable HTTP on 127.0.0.1:8000/mcp).
+"""Package Patrol MCP Server for TrueForge (Streamable HTTP on 127.0.0.1:8010/mcp).
 
 Exposes 7 focused tools across the 3-Sub-Agent workflow:
   [Security Officer]        scan_github_repo, detonate_package
@@ -15,7 +15,7 @@ import shutil
 import tempfile
 from typing import Any
 
-from fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP
 
 from core.github_and_sandbox import GitHubClient, RepoSandbox
 from core.migration_and_benchmark import (
@@ -34,7 +34,7 @@ from core.patrol_tools import (
     scan_repository,
 )
 
-mcp = FastMCP("PackagePatrol")
+mcp = FastMCP("PackagePatrol", host="127.0.0.1", port=8010, streamable_http_path="/mcp")
 _MEMORY = PatrolMemory("data/memory.json")
 
 
@@ -54,7 +54,7 @@ def _is_remote(target: str) -> bool:
 
 # --- Sub-Agent 1: Security Officer Tools (Holds Quarantine Veto) ---
 
-@mcp.tool
+@mcp.tool()
 def scan_github_repo(repo_url: str, branch: str = "main", run_tests: bool = False) -> dict[str, Any]:
     """Audit any public/private GitHub repo (or local folder) with AST CVE reachability, Mermaid graph, provenance, and CycloneDX SBOM."""
     temp_dir = Path(tempfile.mkdtemp(prefix="patrol_scan_")) if _is_remote(repo_url) else None
@@ -81,7 +81,7 @@ def scan_github_repo(repo_url: str, branch: str = "main", run_tests: bool = Fals
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-@mcp.tool
+@mcp.tool()
 def detonate_package(package_name: str, package_version: str = "any", local_module_dir: str = "") -> dict[str, Any]:
     """Run deep behavioral detonation (.env.canary, credential probes, sockets, shell spawns, AST obfuscation) inside a sandbox."""
     if prior := _MEMORY.check_quarantine(package_name, package_version):
@@ -104,7 +104,7 @@ def detonate_package(package_name: str, package_version: str = "any", local_modu
 
 # --- Sub-Agent 2: Recovery & Migration Engineer Tools ---
 
-@mcp.tool
+@mcp.tool()
 def compact_log_and_check_memory(raw_log: str, package_name: str = "") -> dict[str, Any]:
     """Shrink noisy CI/pytest logs to key error lines, generate error_signature, and check persistent Memory."""
     compacted = compact_build_log(raw_log)
@@ -113,7 +113,7 @@ def compact_log_and_check_memory(raw_log: str, package_name: str = "") -> dict[s
     return {**compacted, "known_fix_from_memory": known_fix, "quarantine_record": quarantine}
 
 
-@mcp.tool
+@mcp.tool()
 def bisect_package_versions(
     repo_url: str,
     package_name: str,
@@ -159,7 +159,7 @@ def bisect_package_versions(
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-@mcp.tool
+@mcp.tool()
 def auto_migrate_and_benchmark(
     repo_url: str,
     package_name: str,
@@ -238,7 +238,7 @@ def auto_migrate_and_benchmark(
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-@mcp.tool
+@mcp.tool()
 def record_failed_attempt(
     run_id: str,
     action: str,
@@ -259,7 +259,7 @@ def record_failed_attempt(
 
 # --- Sub-Agent 3: Release Gatekeeper Tool (Compulsory TrueForge Tool Approval) ---
 
-@mcp.tool
+@mcp.tool()
 def apply_fix_and_open_pr(
     repo_url: str,
     action: str,
@@ -336,4 +336,4 @@ def apply_fix_and_open_pr(
 
 
 if __name__ == "__main__":
-    mcp.run(transport="http", host="127.0.0.1", port=8010, path="/mcp")
+    mcp.run(transport="streamable-http")
